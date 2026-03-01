@@ -1,6 +1,6 @@
 # 🌿 Gentlr by ZOOR
 
-**Real-time messaging assistant that helps you communicate with empathy.**
+**Real-time messaging assistant that helps you communicate with empathy and awareness.**
 
 > *Gentlr: Because kindness is worth the pause.*
 

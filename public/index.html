@@ -1,0 +1,474 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gentlr — Communicate with care</title>
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300;0,9..144,400;0,9..144,500;1,9..144,300&family=DM+Sans:wght@300;400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<!-- SETUP SCREEN -->
+<div id="setup-screen">
+  <div class="setup-card">
+    <div class="logo">
+      <div class="logo-icon">🌿</div>
+      <span class="logo-text">Gentlr</span>
+    </div>
+    <p class="tagline">Because kindness <br>is worth the pause.</p>
+
+    <div class="field-group">
+      <label>Your name</label>
+      <input type="text" id="username-input" placeholder="How should we call you?" maxlength="30" autocomplete="off" />
+    </div>
+    <button class="btn-primary" id="start-btn">Start chatting →</button>
+  </div>
+</div>
+
+<!-- MAIN APP -->
+<div id="app">
+  <!-- Sidebar -->
+  <div class="sidebar">
+    <div class="sidebar-header">
+      <div class="sidebar-logo">
+        <div class="logo-icon">🌿</div>
+        <span class="logo-text">Gentlr</span>
+      </div>
+      <div class="sidebar-label">Rooms</div>
+      <div class="new-room-row">
+        <input type="text" id="room-input" placeholder="Room name..." maxlength="30" autocomplete="off" />
+        <button class="btn-sm" id="join-room-btn">Join</button>
+      </div>
+    </div>
+    <div class="room-list" id="room-list"></div>
+    <div class="sidebar-footer">
+      <div class="user-badge">
+        <div class="avatar" id="user-avatar">?</div>
+        <span id="user-display-name">...</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- Chat area -->
+  <div class="chat-area" id="chat-area">
+    <div class="no-room" id="no-room-state">
+      <div style="font-size:3rem;margin-bottom:1rem">💬</div>
+      <h3>Pick or create a room</h3>
+      <p>Type a room name and click Join to start a conversation</p>
+    </div>
+  </div>
+</div>
+
+<script>
+  console.log("🌿 Gentlr script loaded");
+
+  // ─── State ───────────────────────────────────────────────────
+  let currentRoom = null;
+  let username = '';
+  let rooms = [];
+  let pollInterval = null;
+  let lastSnapshot = '';
+
+  // ─── Setup ───────────────────────────────────────────────────
+  document.getElementById('start-btn').addEventListener('click', () => {
+    console.log('Start btn clicked');
+    const name = document.getElementById('username-input').value.trim();
+    if (!name) return toast('Please enter your name');
+    username = name;
+    document.getElementById('user-display-name').textContent = name;
+    document.getElementById('user-avatar').textContent = name[0].toUpperCase();
+    document.getElementById('setup-screen').style.display = 'none';
+    document.getElementById('app').style.display = 'flex';
+    joinRoom('general');
+    syncRooms();
+    setInterval(syncRooms, 5000);
+  });
+
+  document.getElementById('username-input').addEventListener('keydown', e => {
+    if (e.key === 'Enter') document.getElementById('start-btn').click();
+  });
+
+  document.getElementById('join-room-btn').addEventListener('click', () => {
+    const name = document.getElementById('room-input').value.trim().toLowerCase().replace(/\s+/g, '-');
+    if (!name) return;
+    joinRoom(name);
+    document.getElementById('room-input').value = '';
+  });
+
+  document.getElementById('room-input').addEventListener('keydown', e => {
+    if (e.key === 'Enter') document.getElementById('join-room-btn').click();
+  });
+
+  // ─── Rooms ───────────────────────────────────────────────────
+  function joinRoom(name) {
+    if (!rooms.includes(name)) rooms.push(name);
+    selectRoom(name);
+    // Touch the room on the server so it appears in /api/rooms for other users
+    fetch('/api/rooms/' + name + '/messages').catch(() => {});
+  }
+
+  function selectRoom(name) {
+    currentRoom = name;
+    lastSnapshot = '';
+    renderRoomList();
+    buildChatView(name);
+    clearInterval(pollInterval);
+    loadMessages();
+    pollInterval = setInterval(() => { loadMessages(); syncRooms(); }, 3000);
+  }
+
+   // ─── Sync rooms from server ──────────────────────────────────
+  async function syncRooms() {
+    try {
+      const res = await fetch('/api/rooms');
+      const serverRooms = await res.json();
+      let changed = false;
+      serverRooms.forEach(r => {
+        if (!rooms.includes(r.id)) {
+          rooms.push(r.id);
+          changed = true;
+        }
+      });
+      if (changed) renderRoomList();
+    } catch(e) {
+      console.error('syncRooms error:', e);
+    }
+  }
+
+  function renderRoomList() {
+    const list = document.getElementById('room-list');
+    list.innerHTML = '';
+    const emojis = ['🌿', '☀️', '🍃', '💫', '🌸', '🎋', '🌊', '🍀'];
+    rooms.forEach((room, i) => {
+      const item = document.createElement('div');
+      item.className = 'room-item' + (room === currentRoom ? ' active' : '');
+      item.innerHTML = `<div class="room-icon">${emojis[i % emojis.length]}</div><span class="room-name">#${room}</span>`;
+      item.addEventListener('click', () => selectRoom(room));
+      list.appendChild(item);
+    });
+  }
+
+  // ─── Chat view ───────────────────────────────────────────────
+  function buildChatView(room) {
+    document.getElementById('chat-area').innerHTML = `
+      <div class="chat-header">
+        <span style="font-size:1.3rem">💬</span>
+        <h2>#${room}</h2>
+        <span class="room-badge">🌿 Gentlr analysis on</span>
+      </div>
+      <div class="messages" id="messages"></div>
+      <div class="input-area">
+        <div class="analysis-bar" id="analysis-bar">
+          <div class="score-dot" id="score-dot"></div>
+          <div class="bar-text">
+            <span class="bar-label" id="bar-label"></span>
+            <span id="bar-feedback"></span>
+          </div>
+        </div>
+        <div class="input-row">
+          <div class="input-wrapper">
+            <textarea id="msg-input" placeholder="Type a message…" rows="1"></textarea>
+            <div class="analyze-spinner" id="analyze-spinner"></div>
+          </div>
+          <button class="btn-send" id="send-btn">➤</button>
+        </div>
+      </div>
+    `;
+
+    const textarea = document.getElementById('msg-input');
+    let debounceTimer = null;
+
+    textarea.addEventListener('input', () => {
+      textarea.style.height = 'auto';
+      textarea.style.height = Math.min(textarea.scrollHeight, 120) + 'px';
+      clearTimeout(debounceTimer);
+      const text = textarea.value.trim();
+      if (text.length < 5) { hideAnalysisBar(); return; }
+      debounceTimer = setTimeout(() => analyzeAndPreview(text), 700);
+    });
+
+    textarea.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }
+    });
+
+    document.getElementById('send-btn').addEventListener('click', sendMessage);
+  }
+
+  // ─── Analyze (preview only, no caching) ──────────────────────
+  async function analyzeAndPreview(text) {
+    const spinner = document.getElementById('analyze-spinner');
+    if (spinner) spinner.classList.add('show');
+    try {
+      const res = await fetch('/api/analyze', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: text })
+      });
+      if (!res.ok) return;
+      const analysis = await res.json();
+      showAnalysisBar(analysis);
+    } catch(e) {
+      console.error('Preview error:', e);
+    } finally {
+      const s = document.getElementById('analyze-spinner');
+      if (s) s.classList.remove('show');
+    }
+  }
+
+  // ─── Pending message state ───────────────────────────────────
+  let pendingMessage = null; // { text, analysis } — awaiting user decision
+
+  // ─── Send message ─────────────────────────────────────────────
+  async function sendMessage() {
+    const textarea = document.getElementById('msg-input');
+    if (!textarea) return;
+    const text = textarea.value.trim();
+    if (!text) return;
+
+    // Disable UI while analyzing
+    const sendBtn = document.getElementById('send-btn');
+    const spinner = document.getElementById('analyze-spinner');
+    if (sendBtn) sendBtn.disabled = true;
+    if (spinner) spinner.classList.add('show');
+
+    // Always get fresh analysis before deciding what to do
+    let analysis = null;
+    if (text.length >= 5) {
+      try {
+        const res = await fetch('/api/analyze', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ message: text })
+        });
+        if (res.ok) analysis = await res.json();
+      } catch(e) {
+        console.error('Analysis fetch error:', e);
+      }
+    }
+
+    // Clear input always
+    textarea.value = '';
+    textarea.style.height = 'auto';
+    hideAnalysisBar();
+    if (sendBtn) sendBtn.disabled = false;
+    if (spinner) spinner.classList.remove('show');
+
+    // If suggestions needed, hold message as pending — don't post yet
+    if (analysis && analysis.needsSuggestion && analysis.suggestions && analysis.suggestions.length > 0) {
+      pendingMessage = { text, analysis };
+      renderPendingPanel();
+      return;
+    }
+
+    // No suggestions needed — post immediately
+    await postMessage(text, analysis);
+  }
+
+  // ─── Render pending panel ─────────────────────────────────────
+  function renderPendingPanel() {
+    if (!pendingMessage) return;
+    const { text, analysis } = pendingMessage;
+
+    // Remove any existing pending panel
+    const existing = document.getElementById('pending-panel');
+    if (existing) existing.remove();
+
+    const container = document.getElementById('messages');
+    if (!container) return;
+
+    const panel = document.createElement('div');
+    panel.id = 'pending-panel';
+    panel.className = 'message-row mine pending';
+
+    const items = analysis.suggestions.map((s, i) =>
+      `<div class="suggestion-item" data-idx="${i}">${escapeHtml(s)}</div>`
+    ).join('');
+
+    panel.innerHTML = `
+      <div class="msg-meta">You · now <span class="pending-badge">awaiting your decision</span></div>
+      <div class="bubble pending-bubble">${escapeHtml(text)}</div>
+      <div class="tone-chip warn">⚠ ${escapeHtml(analysis.toneLabel)}</div>
+      <div class="suggestion-panel" id="pending-suggestions">
+        <div class="panel-header">
+          <span class="panel-icon">💡</span>
+          <strong style="font-size:0.78rem;color:var(--text-muted)">Gentlr suggests a kinder tone</strong>
+        </div>
+        <p class="panel-feedback">${escapeHtml(analysis.feedback)}</p>
+        ${items}
+        <div class="suggestion-actions">
+          <span class="suggestion-hint">Click a suggestion to send it</span>
+          <button class="btn-send-anyway" id="send-anyway-btn">Send anyway →</button>
+        </div>
+      </div>
+    `;
+
+    container.appendChild(panel);
+    container.scrollTop = container.scrollHeight;
+
+    // Wire up suggestion clicks
+    panel.querySelectorAll('.suggestion-item').forEach(el => {
+      el.addEventListener('click', async () => {
+        const idx = parseInt(el.dataset.idx);
+        const chosenText = pendingMessage.analysis.suggestions[idx];
+        el.textContent = '✓ Sending…';
+        el.style.opacity = '0.6';
+        pendingMessage = null;
+        panel.remove();
+        await postMessage(chosenText, { toneScore: 88, toneLabel: 'Gentlr refined ✨', needsSuggestion: false, feedback: 'Sent with Gentlr suggestion', suggestions: [] });
+      });
+    });
+
+    // Wire up send anyway
+    document.getElementById('send-anyway-btn').addEventListener('click', async () => {
+      const originalText = pendingMessage.text;
+      pendingMessage = null;
+      panel.remove();
+      await postMessage(originalText, null);
+    });
+  }
+
+  // ─── Post message to server ───────────────────────────────────
+  async function postMessage(text, analysis) {
+    try {
+      await fetch('/api/rooms/' + currentRoom + '/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sender: username, content: text, analysis: analysis })
+      });
+      lastSnapshot = '';
+      await loadMessages();
+    } catch(e) {
+      toast('Failed to send message');
+    }
+  }
+
+  // ─── Load & render messages ───────────────────────────────────
+  async function loadMessages() {
+    if (!currentRoom) return;
+    try {
+      const res = await fetch('/api/rooms/' + currentRoom + '/messages');
+      const messages = await res.json();
+      const container = document.getElementById('messages');
+      if (!container) return;
+
+      const snapshot = messages.map(m => m.id + (m.analysis ? '1' : '0')).join(',');
+      if (snapshot === lastSnapshot) return;
+      lastSnapshot = snapshot;
+
+      console.log('[loadMessages] rendering', messages.length, 'messages');
+
+      container.innerHTML = '';
+
+      if (messages.length === 0) {
+        container.innerHTML = `
+          <div class="empty-chat">
+            <div class="empty-icon">🌱</div>
+            <h3>Start the conversation</h3>
+            <p>Gentlr will gently analyze your tone as you type and suggest kinder alternatives when needed.</p>
+          </div>`;
+        return;
+      }
+
+      messages.forEach(msg => {
+        const isMine = msg.sender === username;
+        const analysis = msg.analysis;
+        const time = new Date(msg.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+        console.log('[render msg]', msg.content, '| isMine:', isMine, '| analysis:', analysis);
+
+        const row = document.createElement('div');
+        row.className = 'message-row ' + (isMine ? 'mine' : 'theirs');
+
+        // Tone chip
+        let toneChip = '';
+        if (analysis) {
+          const isGood = analysis.toneScore >= 70;
+          toneChip = `<div class="tone-chip ${isGood ? 'good' : 'warn'}">${isGood ? '✓' : '⚠'} ${escapeHtml(analysis.toneLabel)}</div>`;
+        }
+
+        // Suggestions panel
+        let suggestionHTML = '';
+        if (analysis && analysis.needsSuggestion === true && Array.isArray(analysis.suggestions) && analysis.suggestions.length > 0) {
+          console.log('[render] showing suggestions:', analysis.suggestions);
+          const items = analysis.suggestions.map((s, i) =>
+            `<div class="suggestion-item" data-suggestion="${i}">${escapeHtml(s)}</div>`
+          ).join('');
+          const suggestionsJson = escapeAttr(JSON.stringify(analysis.suggestions));
+          suggestionHTML = `
+            <div class="suggestion-panel" data-suggestions="${suggestionsJson}">
+              <div class="panel-header">
+                <span class="panel-icon">💡</span>
+                <strong style="font-size:0.78rem;color:var(--text-muted)">Gentlr suggests a kinder tone</strong>
+              </div>
+              <p class="panel-feedback">${escapeHtml(analysis.feedback)}</p>
+              ${items}
+              <div class="suggestion-actions">
+                <span class="suggestion-hint">Click a suggestion to send it</span>
+                <button class="btn-send-anyway" data-content="${escapeAttr(msg.content)}">Send anyway →</button>
+              </div>
+            </div>`;
+        }
+
+        row.innerHTML = `
+          <div class="msg-meta">${isMine ? 'You' : escapeHtml(msg.sender)} · ${time}</div>
+          <div class="bubble">${escapeHtml(msg.content)}</div>
+          ${toneChip}
+          ${suggestionHTML}
+        `;
+        container.appendChild(row);
+      });
+
+      container.scrollTop = container.scrollHeight;
+
+
+    } catch(e) {
+      console.error('loadMessages error:', e);
+    }
+  }
+
+
+
+  // ─── Analysis bar ─────────────────────────────────────────────
+  function showAnalysisBar(analysis) {
+    const bar = document.getElementById('analysis-bar');
+    const dot = document.getElementById('score-dot');
+    const label = document.getElementById('bar-label');
+    const feedback = document.getElementById('bar-feedback');
+    if (!bar || !dot || !label || !feedback) return;
+    const score = analysis.toneScore || 50;
+    const color = score >= 70 ? '#7dc4a0' : score >= 45 ? '#f0b86e' : '#e07a5f';
+    dot.style.background = color;
+    label.textContent = analysis.toneLabel + ' · ';
+    feedback.textContent = analysis.feedback;
+    bar.className = 'analysis-bar show' + (score >= 70 ? ' positive' : '');
+  }
+
+  function hideAnalysisBar() {
+    const bar = document.getElementById('analysis-bar');
+    if (bar) bar.classList.remove('show');
+  }
+
+  // ─── Helpers ─────────────────────────────────────────────────
+  function escapeHtml(str) {
+    if (!str) return '';
+    return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
+  }
+
+  function escapeAttr(str) {
+    if (!str) return '';
+    return String(str).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+
+  function toast(msg) {
+    const existing = document.querySelector('.error-toast');
+    if (existing) existing.remove();
+    const el = document.createElement('div');
+    el.className = 'error-toast';
+    el.textContent = msg;
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 3500);
+  }
+</script>
+</body>
+</html>

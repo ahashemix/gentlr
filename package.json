@@ -1,0 +1,15 @@
+{
+  "name": "gentlr",
+  "version": "1.0.0",
+  "description": "Real-time messaging assistant that helps you communicate with empathy.",
+  "main": "./backend/server.js",
+  "scripts": {
+    "start": "node ./backend/server.js",
+    "dev": "node ./backend/server.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.5"
+  }
+}
